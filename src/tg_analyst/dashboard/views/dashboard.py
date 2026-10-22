@@ -24,6 +24,7 @@ from tg_analyst.dashboard.common import (
     escape_md,
     fmt,
     fmt_duration,
+    plot_text,
     reactions_toggle,
     show_text,
     tone_style,
@@ -101,13 +102,16 @@ def dashboard_page() -> None:
     with tabs[5]:
         mode = st.radio(
             "Topics by",
-            ["Keywords", "Conversations"],
+            ["Keywords", "Conversations", "Map"],
             horizontal=True,
             help="Keywords: the most used words. Conversations: whole threads grouped by "
-            "meaning with a small language model, with a title and summary per topic.",
+            "meaning with a small language model, with a title and summary per topic. "
+            "Map: the conversation topics laid out by meaning, similar topics close together.",
         )
         if mode == "Conversations":
             _conversations_tab(group_id, msgs, names, hide_names)
+        elif mode == "Map":
+            _topic_map_tab(group_id, msgs, names, hide_names)
         else:
             terms = cached_terms(group_id, start, end)
             if hide_names:
@@ -761,23 +765,33 @@ def _topics_tab(msgs: pd.DataFrame, terms: pd.DataFrame, names: dict, hide_names
                 st.markdown(show_text(row.text, hide_names, limit=600))
 
 
-def _conversations_tab(group_id: int, msgs: pd.DataFrame, names: dict, hide_names: bool) -> None:
+def _period_topics(group_id: int, msgs: pd.DataFrame):
+    """(stored topics, membership, assignment, table) for the selected period, or None
+    after telling the user why there is nothing to show."""
     stored, membership = cached_context_topics(group_id)
     if stored.empty:
         st.info(
             "Conversation topics haven't been found for this group yet. Queue **Find "
             "conversation topics** on the **Jobs** page."
         )
-        return
+        return None
     membership = membership[membership["message_id"].isin(msgs["message_id"])]
     assignment = stored.explode("thread_roots").set_index("thread_roots")["topic_id"]
     assignment.index = assignment.index.astype("int64")
     table = context_topics.topic_table(msgs, membership, assignment)
     if table.empty:
         st.info("No conversation topics in this period.")
-        return
+        return None
     table = table.merge(stored, on="topic_id")
     table["name"] = table["title"].fillna(table["label"])
+    return stored, membership, assignment, table
+
+
+def _conversations_tab(group_id: int, msgs: pd.DataFrame, names: dict, hide_names: bool) -> None:
+    found = _period_topics(group_id, msgs)
+    if found is None:
+        return
+    stored, membership, assignment, table = found
     st.caption(
         f"{len(table)} topics, found {stored['created_at'].max():%Y-%m-%d %H:%M} UTC: "
         "conversation threads (reply chains and quick follow-ups) grouped by meaning. "
@@ -793,7 +807,7 @@ def _conversations_tab(group_id: int, msgs: pd.DataFrame, names: dict, hide_name
             size="members",
             color="insult_share",
             color_continuous_scale="Reds",
-            hover_name="name",
+            hover_name=top["name"].map(lambda name: plot_text(name, hide_names)),
             hover_data={"threads": True, "members": True, "tone_vs_group": ":+.2f"},
             labels={
                 "tone_vs_group": "Tone vs group",
@@ -813,6 +827,7 @@ def _conversations_tab(group_id: int, msgs: pd.DataFrame, names: dict, hide_name
     )
     if timeline["period"].nunique() > 1:
         timeline = timeline.merge(table[["topic_id", "name"]], on="topic_id")
+        timeline["name"] = timeline["name"].map(lambda name: plot_text(name, hide_names))
         st.plotly_chart(
             px.area(
                 timeline,
@@ -828,20 +843,136 @@ def _conversations_tab(group_id: int, msgs: pd.DataFrame, names: dict, hide_name
     st.subheader("Topics")
     threads = membership.merge(msgs, on="message_id")
     for row in table.head(20).itertuples():
-        with st.container(border=True):
-            st.markdown(f"**{show_text(row.name, hide_names)}**")
-            if isinstance(row.summary, str):
-                st.markdown(show_text(row.summary, hide_names))
-            tone = "–" if pd.isna(row.tone_vs_group) else f"{row.tone_vs_group:+.2f}"
-            st.caption(
-                f"{row.messages:,} messages in {row.threads:,} threads · {row.members:,} "
-                f"members · tone vs group {tone} · {row.first_seen:%Y-%m-%d} – "
-                f"{row.last_seen:%Y-%m-%d}"
-                + (f" · keywords: {escape_md(row.label)}" if isinstance(row.title, str) else "")
-            )
-            with st.expander("Example conversations"):
-                for root in [row.centre_root, *row.edge_roots]:
-                    _thread_transcript(threads[threads["root_id"] == root], names, hide_names)
+        _topic_card(row, threads, names, hide_names)
+
+
+def _topic_card(row, threads: pd.DataFrame, names: dict, hide_names: bool) -> None:
+    with st.container(border=True):
+        st.markdown(f"**{show_text(row.name, hide_names)}**")
+        if isinstance(row.summary, str):
+            st.markdown(show_text(row.summary, hide_names))
+        tone = "–" if pd.isna(row.tone_vs_group) else f"{row.tone_vs_group:+.2f}"
+        st.caption(
+            f"{row.messages:,} messages in {row.threads:,} threads · {row.members:,} "
+            f"members · tone vs group {tone} · {row.first_seen:%Y-%m-%d} – "
+            f"{row.last_seen:%Y-%m-%d}"
+            + (f" · keywords: {escape_md(row.label)}" if isinstance(row.title, str) else "")
+        )
+        with st.expander("Example conversations"):
+            for root in [row.centre_root, *row.edge_roots]:
+                _thread_transcript(threads[threads["root_id"] == root], names, hide_names)
+
+
+MAP_LABELS = 15  # topics named on the map; the rest show their name on hover
+MAP_COLOURS = {
+    "Tone vs group": ("tone_vs_group", "RdBu", True),
+    "Insults %": ("insult_share", "Reds", False),
+}
+
+
+def _topic_map_tab(group_id: int, msgs: pd.DataFrame, names: dict, hide_names: bool) -> None:
+    found = _period_topics(group_id, msgs)
+    if found is None:
+        return
+    _, membership, assignment, table = found
+    table = table.dropna(subset=["map_x", "map_y"])
+    if table.empty:
+        st.info("The map appears after the next **Find conversation topics** run.")
+        return
+    left, right = st.columns(2)
+    colour_by = left.radio("Colour by", list(MAP_COLOURS), horizontal=True)
+    animate = right.toggle(
+        "Animate by quarter", help="Play the topics growing and fading, quarter by quarter."
+    )
+    st.caption(
+        "Each bubble is a topic; similar topics sit close together, so neighbourhoods are "
+        "broader themes. Bubble size is messages. Scroll to zoom, drag to pan, "
+        "double-click to reset. Click a bubble to open the topic."
+        + (" Positions cover all time; sizes the selected period." if not animate else "")
+    )
+    table = table.assign(
+        insult_share=table["insult_share"] * 100,
+        shown=table["name"].map(lambda name: plot_text(name, hide_names)),
+    )
+    table["text"] = ""
+    table.loc[table.index[:MAP_LABELS], "text"] = table["shown"].head(MAP_LABELS).str[:40]
+    column, scale, diverging = MAP_COLOURS[colour_by]
+    if diverging:
+        spread = max(0.1, float(table[column].abs().max(skipna=True) or 0.1))
+        colour_range = [-spread, spread]
+    else:
+        colour_range = [0, max(1.0, float(table[column].max(skipna=True) or 1))]
+
+    if animate:
+        frames = context_topics.topic_timeline(msgs, membership, assignment)
+        if frames["period"].nunique() < 2:
+            st.info("The selected period covers only one quarter: nothing to animate.")
+            return
+        data = frames.merge(table.drop(columns=["messages"]), on="topic_id").sort_values(
+            ["period", "topic_id"]
+        )
+        data["quarter"] = data["period"].dt.to_period("Q").astype(str)
+        extra = {"animation_frame": "quarter", "animation_group": "topic_id"}
+    else:
+        data, extra = table, {}
+
+    fig = px.scatter(
+        data,
+        x="map_x",
+        y="map_y",
+        size="messages",
+        size_max=45,
+        color=column,
+        color_continuous_scale=scale,
+        color_continuous_midpoint=0 if diverging else None,
+        range_color=colour_range,
+        text="text",
+        hover_name="shown",
+        hover_data={
+            "map_x": False,
+            "map_y": False,
+            "text": False,
+            "messages": True,
+            "threads": True,
+            "members": True,
+            "tone_vs_group": ":+.2f",
+            "insult_share": ":.1f",
+        },
+        custom_data=["topic_id"],
+        labels={
+            "messages": "Messages",
+            "threads": "Threads",
+            "members": "Members",
+            "tone_vs_group": "Tone vs group",
+            "insult_share": "Insults %",
+        },
+        range_x=[-1.15, 1.15],
+        range_y=[-1.15, 1.15],
+        height=680,
+        **extra,
+    )
+    fig.update_traces(textposition="top center", textfont_size=11, marker_line_width=0.5)
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1)
+    fig.update_layout(margin={"l": 0, "r": 0, "t": 10, "b": 0}, dragmode="pan")
+    config = {"scrollZoom": True, "displaylogo": False}
+    if animate:
+        st.plotly_chart(fig, width="stretch", config=config)
+        return
+    event = st.plotly_chart(
+        fig,
+        width="stretch",
+        config=config,
+        on_select="rerun",
+        selection_mode="points",
+        key=f"topic_map_{group_id}",
+    )
+    points = (event or {}).get("selection", {}).get("points", [])
+    if points:
+        topic_id = int(points[0]["customdata"][0])
+        threads = membership.merge(msgs, on="message_id")
+        for row in table[table["topic_id"] == topic_id].itertuples():
+            _topic_card(row, threads, names, hide_names)
 
 
 def _thread_transcript(rows: pd.DataFrame, names: dict, hide_names: bool) -> None:

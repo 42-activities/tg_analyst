@@ -214,6 +214,24 @@ def test_conversation_topics_view(db_url, session, themed_group):
     text = " ".join(m.value for m in at.markdown)
     assert "member0" not in text and "member1" not in text and "**Member 1**" in text
 
+    next(r for r in at.radio if r.label == "Topics by").set_value("Map").run()
+    assert not at.exception, at.exception
+    assert any("Each bubble is a topic" in c.value for c in at.caption)
+    assert at.get("plotly_chart")
+    next(t for t in at.toggle if t.label == "Animate by quarter").set_value(True).run()
+    assert not at.exception, at.exception
+    next(r for r in at.radio if r.label == "Colour by").set_value("Insults %").run()
+    assert not at.exception, at.exception
+
+
+def test_plot_text_cannot_inject_markup():
+    from tg_analyst.dashboard.common import plot_text
+
+    hostile = '<a href="http://x">click</a> @someone'
+    assert "<" not in plot_text(hostile) and ">" not in plot_text(hostile)
+    assert "@someone" in plot_text(hostile) and "@someone" not in plot_text(hostile, True)
+    assert plot_text(None) == ""
+
 
 def test_jobs_page_queues_topics(db_url, themed_group):
     at = AppTest.from_file(APP, default_timeout=30)

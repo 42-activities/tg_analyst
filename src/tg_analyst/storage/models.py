@@ -230,6 +230,9 @@ class ContextTopic(Base):
     centre_root: Mapped[int] = mapped_column(Integer)
     edge_roots: Mapped[list[int]] = mapped_column(ARRAY(Integer))
     thread_roots: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    # Position on the topic map (t-SNE of the topic centroids, scaled to [-1, 1]).
+    map_x: Mapped[float | None] = mapped_column(Float)
+    map_y: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime)
 
     __table_args__ = (ForeignKeyConstraint(["group_id"], ["groups.group_id"], ondelete="CASCADE"),)

@@ -166,6 +166,43 @@ def representatives(vectors: np.ndarray, roots) -> list[int]:
     return [roots[i] for i in chosen]
 
 
+def topic_centroids(vectors: np.ndarray, roots, assignment: pd.Series, topic_ids) -> np.ndarray:
+    """Normalized mean vector of each topic in ``topic_ids`` (rows of ``vectors`` are
+    ``roots``; ``assignment`` maps root -> topic)."""
+    position = pd.Series(np.arange(len(roots)), index=np.asarray(roots))
+    rows = position[assignment.index].to_numpy()
+    means = [vectors[rows[assignment.to_numpy() == t]].mean(axis=0) for t in topic_ids]
+    return _normalize(np.vstack(means)) if means else vectors[:0]
+
+
+def map_layout(centroids: np.ndarray, seed: int = 0) -> np.ndarray:
+    """2D positions for the topic map: similar topics end up close together.
+
+    t-SNE on cosine distances, centred and scaled so the farthest topic sits at distance
+    1 on an axis. Deterministic for a given input. Fewer than 5 topics are spread evenly
+    on a circle: a 2D projection can stack them, and there is no neighbourhood to show.
+    """
+    n = len(centroids)
+    if n < 2:
+        return np.zeros((n, 2))
+    if n < 5:
+        angles = 2 * np.pi * np.arange(n) / n
+        points = np.column_stack([np.sin(angles), np.cos(angles)])
+    else:
+        from sklearn.manifold import TSNE
+
+        points = TSNE(
+            n_components=2,
+            metric="cosine",
+            init="pca",
+            perplexity=min(30.0, (n - 1) / 3),
+            random_state=seed,
+        ).fit_transform(centroids.astype(np.float64))
+    points = points - points.mean(axis=0)
+    scale = np.abs(points).max()
+    return points / scale if scale > 0 else points
+
+
 def _with_topics(msgs: pd.DataFrame, membership: pd.DataFrame, assignment: pd.Series):
     topics = membership.assign(topic_id=membership["root_id"].map(assignment)).dropna()
     topics["topic_id"] = topics["topic_id"].astype(int)

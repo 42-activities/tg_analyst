@@ -28,8 +28,10 @@ from tg_analyst.analytics import load
 from tg_analyst.analytics.context_topics import (
     center,
     cluster_windows,
+    map_layout,
     merge_windows,
     representatives,
+    topic_centroids,
     topic_table,
 )
 from tg_analyst.analytics.threads import build_threads, content_keys, thread_texts
@@ -263,6 +265,7 @@ def _describe(
     labels = distinctive_terms(without_names(terms, names), message_topic)
     now = datetime.now(UTC).replace(tzinfo=None)
     members = assignment.groupby(assignment).groups
+    layout = map_layout(topic_centroids(vectors, roots, assignment, table["topic_id"]))
     topics = []
     for rank, old_id in enumerate(table["topic_id"]):
         thread_roots = sorted(int(r) for r in members[old_id])
@@ -281,6 +284,8 @@ def _describe(
                 "centre_root": reps[0],
                 "edge_roots": reps[1:],
                 "thread_roots": thread_roots,
+                "map_x": float(layout[rank, 0]),
+                "map_y": float(layout[rank, 1]),
                 "created_at": now,
             }
         )

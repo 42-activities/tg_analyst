@@ -174,6 +174,8 @@ def context_topics(engine: Engine, group_id: int) -> pd.DataFrame:
             ContextTopic.centre_root,
             ContextTopic.edge_roots,
             ContextTopic.thread_roots,
+            ContextTopic.map_x,
+            ContextTopic.map_y,
             ContextTopic.created_at,
         )
         .where(ContextTopic.group_id == group_id)

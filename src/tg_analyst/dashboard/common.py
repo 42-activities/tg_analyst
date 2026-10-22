@@ -163,6 +163,16 @@ MENTION = re.compile(r"(?<!\w)@\w{2,}")
 NO_TEXT = "_(no text: media or sticker)_"
 
 
+def plot_text(text, hide_names: bool = False) -> str:
+    """Text for Plotly labels and hover boxes, which render a subset of HTML (links,
+    styles): angle brackets become look-alikes, and @usernames are masked when
+    pseudonymizing."""
+    if not isinstance(text, str):
+        return ""
+    text = MENTION.sub("@user", text) if hide_names else text
+    return text.replace("<", "‹").replace(">", "›")
+
+
 def show_text(text, hide_names: bool = False, limit: int | None = None) -> str:
     """Chat text safe to render: escaped, with @usernames masked when pseudonymizing.
 

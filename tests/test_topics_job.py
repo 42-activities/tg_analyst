@@ -57,6 +57,9 @@ def test_threads_are_clustered_into_their_themes(session, themed_group):
     labels = {t.label.split(", ")[0] for t in topics}
     assert labels <= {"visa", "embassy", "python", "release"}
     assert not any("member" in t.label for t in topics)  # names never become labels
+    for topic in topics:  # placed on the topic map
+        assert -1 <= topic.map_x <= 1 and -1 <= topic.map_y <= 1
+    assert len({(t.map_x, t.map_y) for t in topics}) == 2
 
 
 def test_only_new_or_changed_threads_are_embedded_again(session, themed_group):

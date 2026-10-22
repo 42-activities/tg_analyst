@@ -2,13 +2,16 @@ from datetime import datetime, timedelta
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from tg_analyst.analytics.context_topics import (
     center,
     cluster_window,
     cluster_windows,
+    map_layout,
     merge_windows,
     representatives,
+    topic_centroids,
     topic_table,
     topic_timeline,
 )
@@ -119,3 +122,35 @@ def test_centering_splits_topics_that_share_a_strong_common_direction():
     vectors /= np.linalg.norm(vectors, axis=1, keepdims=True)
     assert len(set(cluster_window(vectors, threshold=0.2))) == 1  # one blob
     assert same_partition(cluster_window(center(vectors), threshold=0.2), truth)
+
+
+def test_topic_centroids_follow_the_assignment():
+    vectors = np.array([[1, 0], [1, 0.1], [0, 1], [0.1, 1]], dtype=np.float32)
+    assignment = pd.Series({10: 1, 11: 1, 12: 0, 13: 0})
+    centroids = topic_centroids(vectors, [10, 11, 12, 13], assignment, [1, 0])
+    assert centroids.shape == (2, 2) and np.allclose(np.linalg.norm(centroids, axis=1), 1)
+    assert centroids[0, 0] > centroids[0, 1] and centroids[1, 1] > centroids[1, 0]
+
+
+def test_map_layout_puts_similar_topics_next_to_each_other():
+    # Six topics in three themes: two close siblings per theme.
+    rng = np.random.default_rng(0)
+    themes = np.eye(16)[:3]
+    centroids = np.vstack([t + rng.normal(0, 0.05, (4, 16)) for t in themes])
+    centroids /= np.linalg.norm(centroids, axis=1, keepdims=True)
+    points = map_layout(centroids)
+    assert points.shape == (12, 2) and np.abs(points).max() == pytest.approx(1)
+    assert np.array_equal(points, map_layout(centroids))  # deterministic
+    distances = np.linalg.norm(points[:, None] - points[None], axis=2)
+    np.fill_diagonal(distances, np.inf)
+    theme = np.repeat(np.arange(3), 4)
+    assert (theme[distances.argmin(axis=1)] == theme).all()
+
+
+def test_map_layout_handles_few_topics():
+    assert map_layout(np.zeros((0, 4))).shape == (0, 2)
+    assert np.array_equal(map_layout(np.ones((1, 4))), np.zeros((1, 2)))
+    for n in (2, 3, 4):
+        points = map_layout(np.eye(4)[:n])
+        assert points.shape == (n, 2) and np.isfinite(points).all()
+        assert len({tuple(p) for p in points.round(6)}) == n  # no overlaps

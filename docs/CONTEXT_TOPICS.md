@@ -323,6 +323,16 @@ Claude summaries.
   group 3 min 49 s (4,575 threads), worker peak 837 MiB.
 - Disk: model ~0.5 GB, embeddings ~50 MB for the largest group. Not a concern.
 
+## Topic map
+
+The job also stores a 2D position per topic (`context_topics.map_x/map_y`, migration
+0007): t-SNE (cosine, PCA init, fixed seed) of the topics' normalized centroids on the
+mean-centered vectors, scaled to [-1, 1]; fewer than 5 topics go on a circle. About 6 s
+for 1,500 topics on the server. The dashboard's Topics → Map view draws them with Plotly
+(scroll zoom, a quarter-by-quarter animation, click to open a topic). Positions are
+redone on every run, so the layout can shift from day to day. Labels and hover text go
+through `plot_text` (Plotly renders a subset of HTML).
+
 ## Decisions
 
 1. **Summaries:** LLM summaries of the top topics (the text of three pseudonymized
