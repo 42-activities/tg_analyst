@@ -13,6 +13,10 @@ name: Build & deploy (reusable)
 #
 # On pull requests the images are built (to catch broken Dockerfiles) but not
 # pushed or deployed.
+#
+# Servers without a public address (e.g. a home Mac mini on Tailscale): set the
+# TS_OAUTH_CLIENT_ID / TS_OAUTH_SECRET secrets and use the Tailscale IP as
+# SSH_HOST. The runner joins the tailnet as an ephemeral tag:ci node.
 
 on:
   workflow_call:
@@ -59,6 +63,14 @@ on:
         required: false
       ENV_FILE:
         description: Full contents of the server's .env. Without it the existing .env on the server is kept.
+        required: false
+      TS_OAUTH_CLIENT_ID:
+        description: >-
+          Tailscale OAuth client ID. When set, the deploy job first joins the tailnet as tag:ci, so
+          SSH_HOST can be a Tailscale IP (a server with no public address). Unset = plain SSH.
+        required: false
+      TS_OAUTH_SECRET:
+        description: Tailscale OAuth client secret, paired with TS_OAUTH_CLIENT_ID.
         required: false
 
 jobs:
@@ -117,7 +129,18 @@ jobs:
     concurrency:
       group: deploy-${{ github.repository }}
       cancel-in-progress: false
+    env:
+      # Secrets cannot be tested in `if:` directly; an env copy can.
+      TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
     steps:
+      - name: Join tailnet
+        if: env.TS_OAUTH_CLIENT_ID != ''
+        uses: tailscale/github-action@v3
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+
       - name: Set up SSH
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
